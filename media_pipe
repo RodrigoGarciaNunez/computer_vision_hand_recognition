@@ -1,0 +1,99 @@
+import cv2
+import mediapipe as mp
+import math
+import os
+
+
+# Ver si el dedo índice está extendido
+def is_index_extended(landmarks):
+    return landmarks[8].y < landmarks[6].y  # Punta está arriba de la articulación intermedia
+
+# Ver si todos los dedos están doblados (puño)
+def is_fist(landmarks):
+    folded = lambda tip, pip: landmarks[tip].y > landmarks[pip].y
+    return all(folded(t, p) for t, p in [(8,6), (12,10), (16,14), (20,18)])
+
+# Ver si todos están extendidos (mano abierta)
+def is_open_hand(landmarks):
+    extended = lambda tip, pip: landmarks[tip].y < landmarks[pip].y
+    return all(extended(t, p) for t, p in [(8,6), (12,10), (16,14), (20,18)])
+
+
+def is_rock_sign(landmarks):
+    return (landmarks[8].y < landmarks[6].y and     # índice levantado
+            landmarks[20].y < landmarks[18].y and   # meñique levantado
+            landmarks[12].y > landmarks[10].y and   # medio doblado
+            landmarks[16].y > landmarks[14].y)      # anular doblado
+
+def distance(p1, p2):
+    return math.hypot(p2.x - p1.x, p2.y - p1.y)
+
+# ¿Pulgar e índice están tocándose?
+def is_ok_sign(landmarks):
+    thumb_tip = landmarks[4]
+    index_tip = landmarks[8]
+    return distance(thumb_tip, index_tip) < 0.15  # Ajusta el umbral
+
+
+def is_mad(landmarks):
+    return(landmarks[8].y > landmarks[6].y and     # índice abajo
+            landmarks[20].y > landmarks[18].y and   # meñique abajo
+            landmarks[12].y < landmarks[10].y and   # medio levantado
+            landmarks[16].y > landmarks[14].y and
+            landmarks[4].y < landmarks[1].y)   #anular dobaldo
+
+mp_hands = mp.solutions.hands
+mp_drawing = mp.solutions.drawing_utils
+
+cap = cv2.VideoCapture(0)
+
+PID = os.getpid()
+
+with mp_hands.Hands(
+    max_num_hands=2,
+    min_detection_confidence=0.5,
+    min_tracking_confidence=0.5) as hands:
+
+    while cap.isOpened():
+        ret, frame = cap.read()
+        if not ret:
+            break
+
+        frame = cv2.flip(frame, 1)
+        frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+
+        results = hands.process(frame_rgb)
+
+        if results.multi_hand_landmarks:
+            for hand_landmarks in results.multi_hand_landmarks:
+                mp_drawing.draw_landmarks(frame, hand_landmarks, mp_hands.HAND_CONNECTIONS)
+                if is_fist(hand_landmarks.landmark):
+                    print("✊ Puño")
+                elif is_open_hand(hand_landmarks.landmark):
+                    print("🖐️ Mano abierta")
+                elif is_rock_sign(hand_landmarks.landmark):
+                    print("🤘 Rock sign")
+                elif is_ok_sign(hand_landmarks.landmark):
+                    print("👌 OK")
+                elif is_mad(hand_landmarks.landmark):
+                    print("🖕 Qué grosero perro")
+                    os.system(f"kill -9 {PID}")
+                    #os.system("shutdown now")
+
+
+            for idx, landmark in enumerate(hand_landmarks.landmark):
+                    h, w, _ = frame.shape
+                    x, y = int(landmark.x * w), int(landmark.y * h)
+                    cv2.putText(frame, str(idx), (x, y),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 1)
+                    
+            
+
+        cv2.imshow('MediaPipe Hands', frame)
+        if cv2.waitKey(5) & 0xFF == 27:  # ESC para salir
+            break
+
+            
+
+cap.release()
+cv2.destroyAllWindows()
